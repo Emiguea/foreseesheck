@@ -3,28 +3,72 @@ import pandas as pd
 import numpy as np
 from datetime import datetime
 import matplotlib.pyplot as plt
-from src.data.data_fetcher import DataFetcher
-from src.model.train_predict import TrainPredict
-from src.utils.visualization import Visualization
+import pickle
+import os
 
 # 设置中文字体
 plt.rcParams['font.sans-serif'] = ['SimHei']  # 用来正常显示中文标签
 plt.rcParams['axes.unicode_minus'] = False  # 用来正常显示负号
 
+# 缓存文件路径
+STOCK_LIST_CACHE = 'stock_list_cache.pkl'
+CACHE_DIR = './cache'
+os.makedirs(CACHE_DIR, exist_ok=True)
+STOCK_LIST_CACHE_PATH = os.path.join(CACHE_DIR, STOCK_LIST_CACHE)
+
+# 导入模块（延迟导入，提高启动速度）
+@st.cache_resource
+ def get_fetcher():
+    from src.data.data_fetcher import DataFetcher
+    return DataFetcher()
+
+@st.cache_resource
+ def get_pipeline():
+    from src.model.train_predict import TrainPredict
+    return TrainPredict()
+
+@st.cache_resource
+ def get_visualization():
+    from src.utils.visualization import Visualization
+    return Visualization()
+
+# 使用 Streamlit 缓存装饰器
+@st.cache_data
+ def get_stock_options():
+    """
+    获取股票选项，使用缓存
+    """
+    fetcher = get_fetcher()
+    # 尝试从缓存加载
+    if os.path.exists(STOCK_LIST_CACHE_PATH):
+        try:
+            with open(STOCK_LIST_CACHE_PATH, 'rb') as f:
+                stock_list = pickle.load(f)
+            if stock_list is not None:
+                return {f"{row['code']} - {row['name']}": row['code'] for _, row in stock_list.iterrows()}
+        except:
+            pass
+    
+    # 缓存不存在或加载失败，从API获取
+    stock_list = fetcher.get_stock_list()
+    
+    # 保存到缓存
+    if stock_list is not None:
+        try:
+            with open(STOCK_LIST_CACHE_PATH, 'wb') as f:
+                pickle.dump(stock_list, f)
+            return {f"{row['code']} - {row['name']}": row['code'] for _, row in stock_list.iterrows()}
+        except:
+            pass
+    
+    return None
+
 class StockPredictionApp:
     def __init__(self):
-        self.fetcher = DataFetcher()
-        self.pipeline = TrainPredict()
-        self.viz = Visualization()
+        self.fetcher = get_fetcher()
+        self.pipeline = get_pipeline()
+        self.viz = get_visualization()
         self.stock_list = None
-    
-    def load_stock_list(self):
-        """
-        加载股票列表
-        """
-        if self.stock_list is None:
-            self.stock_list = self.fetcher.get_stock_list()
-        return self.stock_list
     
     def run(self):
         """
@@ -50,9 +94,6 @@ class StockPredictionApp:
             font-size: 16px;
             font-weight: bold;
         }
-        .stDateInput>div>div>input {
-            font-family: 'SimHei', sans-serif;
-        }
         </style>
         """, unsafe_allow_html=True)
         
@@ -62,10 +103,9 @@ class StockPredictionApp:
         # 侧边栏设置
         st.sidebar.header('参数设置')
         
-        # 股票选择
-        stock_list = self.load_stock_list()
-        if stock_list is not None:
-            stock_options = {f"{row['code']} - {row['name']}": row['code'] for _, row in stock_list.iterrows()}
+        # 股票选择 - 使用缓存
+        stock_options = get_stock_options()
+        if stock_options is not None:
             selected_stock = st.sidebar.selectbox('选择股票', list(stock_options.keys()))
             stock_code = stock_options[selected_stock]
         else:
