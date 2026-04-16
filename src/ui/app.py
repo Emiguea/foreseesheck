@@ -2,9 +2,14 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 from datetime import datetime
+import matplotlib.pyplot as plt
 from src.data.data_fetcher import DataFetcher
 from src.model.train_predict import TrainPredict
 from src.utils.visualization import Visualization
+
+# 设置中文字体
+plt.rcParams['font.sans-serif'] = ['SimHei']  # 用来正常显示中文标签
+plt.rcParams['axes.unicode_minus'] = False  # 用来正常显示负号
 
 class StockPredictionApp:
     def __init__(self):
@@ -25,7 +30,33 @@ class StockPredictionApp:
         """
         运行应用
         """
-        st.title('股票价格预测系统')
+        # 设置页面配置
+        st.set_page_config(
+            page_title="股票价格预测系统",
+            page_icon="📈",
+            layout="wide",
+            initial_sidebar_state="expanded"
+        )
+        
+        # 添加自定义 CSS
+        st.markdown("""
+        <style>
+        .main {
+            background-color: #f0f2f6;
+        }
+        .stButton>button {
+            width: 100%;
+            height: 40px;
+            font-size: 16px;
+            font-weight: bold;
+        }
+        .stDateInput>div>div>input {
+            font-family: 'SimHei', sans-serif;
+        }
+        </style>
+        """, unsafe_allow_html=True)
+        
+        st.title('📈 股票价格预测系统')
         st.write('使用 LSTM 神经网络预测股票未来价格')
         
         # 侧边栏设置
@@ -40,21 +71,27 @@ class StockPredictionApp:
         else:
             stock_code = st.sidebar.text_input('股票代码', 'sh600000')
         
-        # 日期范围
-        start_date = st.sidebar.date_input('开始日期', datetime(2020, 1, 1))
-        end_date = st.sidebar.date_input('结束日期', datetime(2023, 12, 31))
+        # 日期范围 - 使用中文格式
+        st.sidebar.markdown("### 日期范围")
+        start_date = st.sidebar.date_input('开始日期', datetime(2020, 1, 1), format="YYYY年MM月DD日")
+        end_date = st.sidebar.date_input('结束日期', datetime(2023, 12, 31), format="YYYY年MM月DD日")
         
         # 模型参数
+        st.sidebar.markdown("### 模型参数")
         seq_length = st.sidebar.slider('序列长度', 5, 30, 10)
         epochs = st.sidebar.slider('训练轮数', 10, 100, 50)
         batch_size = st.sidebar.slider('批次大小', 16, 128, 32)
         future_days = st.sidebar.slider('预测未来天数', 1, 10, 5)
         
-        # 主界面
-        col1, col2 = st.columns(2)
+        # 主界面 - 使用三列布局，中间留空作为分隔
+        col1, _, col2 = st.columns([1, 0.1, 1])
         
         with col1:
-            if st.button('开始训练'):
+            st.subheader('模型训练')
+            st.write('点击下方按钮开始训练模型，训练完成后将显示评估指标和预测结果。')
+            
+            # 改进按钮样式
+            if st.button('🚀 开始训练', key='train_button'):
                 with st.spinner('正在训练模型...'):
                     result = self.pipeline.run_pipeline(
                         stock_code, 
@@ -93,7 +130,11 @@ class StockPredictionApp:
                         st.pyplot()
         
         with col2:
-            if st.button('预测未来'):
+            st.subheader('未来预测')
+            st.write('点击下方按钮预测未来股价，预测完成后将显示未来几天的股价预测结果。')
+            
+            # 改进按钮样式
+            if st.button('🔮 预测未来', key='predict_button'):
                 with st.spinner('正在预测未来股价...'):
                     future_result = self.pipeline.predict_future(
                         stock_code, 
@@ -132,7 +173,8 @@ class StockPredictionApp:
                             )
                             st.pyplot()
         
-        # 显示数据信息
+        # 显示数据信息 - 放在底部
+        st.markdown("---")
         if st.checkbox('显示历史数据'):
             df = self.fetcher.fetch_stock_data(
                 stock_code, 
