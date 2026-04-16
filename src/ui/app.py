@@ -18,23 +18,23 @@ STOCK_LIST_CACHE_PATH = os.path.join(CACHE_DIR, STOCK_LIST_CACHE)
 
 # 导入模块（延迟导入，提高启动速度）
 @st.cache_resource
- def get_fetcher():
+def get_fetcher():
     from src.data.data_fetcher import DataFetcher
     return DataFetcher()
 
 @st.cache_resource
- def get_pipeline():
+def get_pipeline():
     from src.model.train_predict import TrainPredict
     return TrainPredict()
 
 @st.cache_resource
- def get_visualization():
+def get_visualization():
     from src.utils.visualization import Visualization
     return Visualization()
 
 # 使用 Streamlit 缓存装饰器
 @st.cache_data
- def get_stock_options():
+def get_stock_options():
     """
     获取股票选项，使用缓存
     """
