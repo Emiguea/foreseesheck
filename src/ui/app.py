@@ -71,10 +71,23 @@ class StockPredictionApp:
         else:
             stock_code = st.sidebar.text_input('股票代码', 'sh600000')
         
-        # 日期范围 - 使用中文格式
+        # 日期范围 - 使用中文界面
         st.sidebar.markdown("### 日期范围")
-        start_date = st.sidebar.date_input('开始日期', datetime(2020, 1, 1), format="YYYY年MM月DD日")
-        end_date = st.sidebar.date_input('结束日期', datetime(2023, 12, 31), format="YYYY年MM月DD日")
+        
+        # 使用自定义日期选择器，通过选择年份、月份、日期来实现中文界面
+        st.sidebar.markdown("#### 开始日期")
+        start_year = st.sidebar.selectbox('年', range(2010, 2025), index=10)  # 默认2020年
+        start_month = st.sidebar.selectbox('月', range(1, 13), index=0)  # 默认1月
+        start_day = st.sidebar.selectbox('日', range(1, 32), index=0)  # 默认1日
+        
+        st.sidebar.markdown("#### 结束日期")
+        end_year = st.sidebar.selectbox('年', range(2010, 2025), index=13)  # 默认2023年
+        end_month = st.sidebar.selectbox('月', range(1, 13), index=11)  # 默认12月
+        end_day = st.sidebar.selectbox('日', range(1, 32), index=30)  # 默认31日
+        
+        # 构建日期对象
+        start_date = datetime(start_year, start_month, start_day)
+        end_date = datetime(end_year, end_month, end_day)
         
         # 模型参数
         st.sidebar.markdown("### 模型参数")
