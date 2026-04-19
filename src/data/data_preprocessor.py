@@ -6,6 +6,16 @@ class DataPreprocessor:
     def __init__(self):
         self.scaler = MinMaxScaler(feature_range=(0, 1))
         self.close_scaler = MinMaxScaler(feature_range=(0, 1))  # 专门用于收盘价的独立scaler
+        # 延迟导入技术指标模块
+        self._indicators = None
+    
+    @property
+    def indicators(self):
+        """延迟加载技术指标模块"""
+        if self._indicators is None:
+            from src.utils.technical_indicators import TechnicalIndicators
+            self._indicators = TechnicalIndicators
+        return self._indicators
     
     def clean_data(self, df):
         """
@@ -26,24 +36,73 @@ class DataPreprocessor:
         # 确保数据类型正确
         numeric_cols = ['open', 'close', 'high', 'low', 'volume']
         for col in numeric_cols:
-            df[col] = pd.to_numeric(df[col], errors='coerce')
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
         
         # 再次处理可能产生的缺失值
         df = df.dropna()
         
         return df
     
-    def normalize_data(self, df, columns=['close', 'volume']):
+    def add_technical_indicators(self, df, use_rsi=True, use_macd=True, use_kdj=True):
+        """
+        添加技术指标
+        
+        Args:
+            df: 清洗后的数据
+            use_rsi: 是否使用RSI指标
+            use_macd: 是否使用MACD指标
+            use_kdj: 是否使用KDJ指标
+            
+        Returns:
+            pandas.DataFrame: 添加了技术指标的数据
+        """
+        # 如果不使用任何指标，直接返回原始数据
+        if not use_rsi and not use_macd and not use_kdj:
+            return df
+        
+        # 添加所有技术指标
+        df_with_indicators = self.indicators.add_all_indicators(df)
+        
+        # 获取技术指标列名
+        indicator_cols = []
+        if use_rsi:
+            indicator_cols.append('rsi')
+        if use_macd:
+            indicator_cols.extend(['macd', 'macd_signal', 'macd_hist'])
+        if use_kdj:
+            indicator_cols.extend(['k', 'd', 'j'])
+        
+        # 只保留基础数据和选中的技术指标
+        # 基础数据列：open, close, high, low, volume
+        base_cols = ['open', 'close', 'high', 'low', 'volume']
+        cols_to_keep = base_cols + indicator_cols
+        
+        # 确保列存在
+        cols_to_keep = [col for col in cols_to_keep if col in df_with_indicators.columns]
+        
+        return df_with_indicators[cols_to_keep]
+    
+    def normalize_data(self, df, columns=None):
         """
         数据归一化
         
         Args:
-            df: 清洗后的数据
-            columns: 需要归一化的列
+            df: 清洗后的数据（可能包含技术指标）
+            columns: 需要归一化的列，如果为None则使用所有数值列
             
         Returns:
             tuple: (归一化后的数据, 整体缩放器, 收盘价独立缩放器)
         """
+        # 如果没有指定列，使用所有数值列
+        if columns is None:
+            columns = df.select_dtypes(include=[np.number]).columns.tolist()
+        
+        # 确保'close'列在第一位，这样create_sequences可以正确工作
+        if 'close' in columns:
+            columns.remove('close')
+            columns = ['close'] + columns
+        
         # 选择需要归一化的列
         data = df[columns].values
         
@@ -51,13 +110,40 @@ class DataPreprocessor:
         scaled_data = self.scaler.fit_transform(data)
         
         # 同时为收盘价单独拟合一个独立的scaler，便于后续反归一化
-        close_data = df[['close']].values
-        self.close_scaler.fit(close_data)
+        if 'close' in df.columns:
+            close_data = df[['close']].values
+            self.close_scaler.fit(close_data)
         
         # 创建归一化后的数据框
         scaled_df = pd.DataFrame(scaled_data, columns=columns, index=df.index)
         
         return scaled_df, self.scaler, self.close_scaler
+    
+    def get_feature_columns(self, use_rsi=True, use_macd=True, use_kdj=True):
+        """
+        获取特征列名列表
+        
+        Args:
+            use_rsi: 是否使用RSI指标
+            use_macd: 是否使用MACD指标
+            use_kdj: 是否使用KDJ指标
+            
+        Returns:
+            list: 特征列名列表
+        """
+        # 基础特征
+        columns = ['close', 'volume']  # 基础特征
+        # 也可以使用更多基础特征：columns = ['open', 'close', 'high', 'low', 'volume']
+        
+        # 添加技术指标
+        if use_rsi:
+            columns.append('rsi')
+        if use_macd:
+            columns.extend(['macd', 'macd_signal', 'macd_hist'])
+        if use_kdj:
+            columns.extend(['k', 'd', 'j'])
+        
+        return columns
     
     def create_sequences(self, data, seq_length):
         """

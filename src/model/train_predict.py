@@ -23,7 +23,8 @@ class TrainPredict:
         else:
             raise ValueError(f"不支持的模型类型: {model_type}，支持的类型: LSTM, GRU, RNN")
     
-    def run_pipeline(self, symbol, start_date, end_date, seq_length=10, epochs=50, batch_size=32):
+    def run_pipeline(self, symbol, start_date, end_date, seq_length=10, epochs=50, batch_size=32,
+                       use_rsi=True, use_macd=True, use_kdj=True):
         """
         完整的训练与预测流程
         
@@ -34,6 +35,9 @@ class TrainPredict:
             seq_length: 序列长度
             epochs: 训练轮数
             batch_size: 批次大小
+            use_rsi: 是否使用RSI指标
+            use_macd: 是否使用MACD指标
+            use_kdj: 是否使用KDJ指标
             
         Returns:
             dict: 包含训练历史、预测结果和评估指标的字典
@@ -48,6 +52,21 @@ class TrainPredict:
         # 2. 数据预处理
         print("数据预处理中...")
         cleaned_df = self.preprocessor.clean_data(df)
+        
+        # 添加技术指标（如果使用）
+        if use_rsi or use_macd or use_kdj:
+            print("添加技术指标中...")
+            cleaned_df = self.preprocessor.add_technical_indicators(
+                cleaned_df, use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj
+            )
+            indicator_info = []
+            if use_rsi: indicator_info.append("RSI")
+            if use_macd: indicator_info.append("MACD")
+            if use_kdj: indicator_info.append("KDJ")
+            print(f"使用技术指标: {', '.join(indicator_info)}")
+            print(f"特征列: {list(cleaned_df.columns)}")
+        
+        # 归一化数据
         scaled_df, scaler, close_scaler = self.preprocessor.normalize_data(cleaned_df)
         X, y = self.preprocessor.create_sequences(scaled_df.values, seq_length)
         X_train, y_train, X_test, y_test = self.preprocessor.split_data(X, y)
@@ -107,7 +126,8 @@ class TrainPredict:
         
         return result
     
-    def predict_future(self, symbol, start_date, end_date, future_days=5, seq_length=10):
+    def predict_future(self, symbol, start_date, end_date, future_days=5, seq_length=10,
+                       use_rsi=True, use_macd=True, use_kdj=True):
         """
         预测未来股价
         
@@ -117,6 +137,9 @@ class TrainPredict:
             end_date: 结束日期
             future_days: 预测未来天数
             seq_length: 序列长度
+            use_rsi: 是否使用RSI指标
+            use_macd: 是否使用MACD指标
+            use_kdj: 是否使用KDJ指标
             
         Returns:
             dict: 包含未来预测结果的字典
@@ -129,6 +152,14 @@ class TrainPredict:
         
         # 数据预处理
         cleaned_df = self.preprocessor.clean_data(df)
+        
+        # 添加技术指标（如果使用）
+        if use_rsi or use_macd or use_kdj:
+            cleaned_df = self.preprocessor.add_technical_indicators(
+                cleaned_df, use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj
+            )
+        
+        # 归一化数据
         scaled_df, scaler, close_scaler = self.preprocessor.normalize_data(cleaned_df)
         
         # 加载模型

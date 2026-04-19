@@ -143,6 +143,24 @@ class StockPredictionApp:
         batch_size = st.sidebar.slider('批次大小', 16, 128, 32)
         future_days = st.sidebar.slider('预测未来天数', 1, 10, 5)
         
+        # 技术指标选择
+        st.sidebar.markdown("### 技术指标")
+        st.sidebar.markdown("选择用于预测的技术指标")
+        use_rsi = st.sidebar.checkbox('RSI（相对强弱指标）', value=True)
+        use_macd = st.sidebar.checkbox('MACD（指数平滑异同移动平均线）', value=True)
+        use_kdj = st.sidebar.checkbox('KDJ（随机指标）', value=True)
+        
+        # 显示当前使用的特征信息
+        st.sidebar.markdown("---")
+        st.sidebar.markdown("### 当前特征")
+        feature_info = "基础特征: 收盘价、成交量"
+        if use_rsi or use_macd or use_kdj:
+            feature_info += "\n技术指标: "
+            if use_rsi: feature_info += "RSI "
+            if use_macd: feature_info += "MACD "
+            if use_kdj: feature_info += "KDJ"
+        st.sidebar.info(feature_info)
+        
         # 主界面 - 使用三列布局，中间留空作为分隔
         col1, _, col2 = st.columns([1, 0.1, 1])
         
@@ -161,7 +179,10 @@ class StockPredictionApp:
                         end_date.strftime('%Y-%m-%d'),
                         seq_length=seq_length,
                         epochs=epochs,
-                        batch_size=batch_size
+                        batch_size=batch_size,
+                        use_rsi=use_rsi,
+                        use_macd=use_macd,
+                        use_kdj=use_kdj
                     )
                     
                     if result:
@@ -208,7 +229,10 @@ class StockPredictionApp:
                         start_date.strftime('%Y-%m-%d'), 
                         end_date.strftime('%Y-%m-%d'),
                         future_days=future_days,
-                        seq_length=seq_length
+                        seq_length=seq_length,
+                        use_rsi=use_rsi,
+                        use_macd=use_macd,
+                        use_kdj=use_kdj
                     )
                     
                     if future_result:
