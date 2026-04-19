@@ -23,8 +23,10 @@ class TrainPredict:
         else:
             raise ValueError(f"不支持的模型类型: {model_type}，支持的类型: LSTM, GRU, RNN")
     
-    def run_pipeline(self, symbol, start_date, end_date, seq_length=10, epochs=50, batch_size=32,
-                       use_rsi=True, use_macd=True, use_kdj=True, test_size=0.2):
+    def run_pipeline(self, symbol, start_date, end_date, seq_length=10, epochs=100, batch_size=32,
+                       use_rsi=True, use_macd=True, use_kdj=True, test_size=0.2,
+                       l2_reg=0.001, dropout_rate=0.2, hidden_units=50,
+                       use_callbacks=True, patience=10, min_delta=0.0001, reduce_lr_patience=5):
         """
         完整的训练与预测流程
         
@@ -33,12 +35,19 @@ class TrainPredict:
             start_date: 开始日期
             end_date: 结束日期
             seq_length: 序列长度
-            epochs: 训练轮数
+            epochs: 最大训练轮数（实际轮数由 EarlyStopping 决定）
             batch_size: 批次大小
             use_rsi: 是否使用RSI指标
             use_macd: 是否使用MACD指标
             use_kdj: 是否使用KDJ指标
             test_size: 测试集比例
+            l2_reg: L2 正则化系数，默认为 0.001
+            dropout_rate: Dropout 层的 dropout 率，默认为 0.2
+            hidden_units: LSTM/GRU/RNN 层的隐藏单元数量，默认为 50
+            use_callbacks: 是否使用回调函数（EarlyStopping, ModelCheckpoint, ReduceLROnPlateau）
+            patience: EarlyStopping 的耐心值，即连续多少轮没有改善就停止
+            min_delta: EarlyStopping 的最小改善值
+            reduce_lr_patience: ReduceLROnPlateau 的耐心值
             
         Returns:
             dict: 包含训练历史、预测结果和评估指标的字典
@@ -122,12 +131,28 @@ class TrainPredict:
         
         # 3. 构建模型
         print(f"构建 {self.model_type} 模型...")
+        print(f"模型参数: L2正则化={l2_reg}, Dropout={dropout_rate}, 隐藏单元={hidden_units}")
         input_shape = (X_train.shape[1], X_train.shape[2])
-        self.model.build_model(input_shape)
+        self.model.build_model(
+            input_shape, 
+            l2_reg=l2_reg,
+            dropout_rate=dropout_rate,
+            hidden_units=hidden_units
+        )
         
         # 4. 训练模型
         print("训练模型中...")
-        history = self.model.train(X_train, y_train, epochs=epochs, batch_size=batch_size)
+        model_name = f"{symbol}_{start_date}_{end_date}"
+        history = self.model.train(
+            X_train, y_train, 
+            epochs=epochs, 
+            batch_size=batch_size,
+            use_callbacks=use_callbacks,
+            model_name=model_name,
+            patience=patience,
+            min_delta=min_delta,
+            reduce_lr_patience=reduce_lr_patience
+        )
         
         # 5. 预测
         print("预测中...")

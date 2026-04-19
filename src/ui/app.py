@@ -139,9 +139,64 @@ class StockPredictionApp:
         # 模型参数
         st.sidebar.markdown("### 模型参数")
         seq_length = st.sidebar.slider('序列长度', 5, 30, 10)
-        epochs = st.sidebar.slider('训练轮数', 10, 100, 50)
+        epochs = st.sidebar.slider('最大训练轮数', 50, 500, 100, help='实际训练轮数由早停机制决定')
         batch_size = st.sidebar.slider('批次大小', 16, 128, 32)
         future_days = st.sidebar.slider('预测未来天数', 1, 10, 5)
+        
+        # 正则化参数
+        st.sidebar.markdown("### 正则化参数")
+        use_l2_reg = st.sidebar.checkbox('启用 L2 正则化', value=True)
+        l2_reg = st.sidebar.number_input(
+            'L2 正则化系数', 
+            min_value=0.0001, 
+            max_value=0.1, 
+            value=0.001, 
+            format='%f',
+            disabled=not use_l2_reg,
+            help='防止过拟合，值越大正则化越强'
+        ) if use_l2_reg else 0.0
+        
+        dropout_rate = st.sidebar.slider(
+            'Dropout 率', 
+            0.0, 0.5, 0.2, 0.05,
+            help='随机丢弃神经元比例，防止过拟合'
+        )
+        
+        hidden_units = st.sidebar.selectbox(
+            '隐藏单元数量',
+            [32, 50, 64, 100, 128],
+            index=1,
+            help='LSTM/GRU/RNN 层的神经元数量'
+        )
+        
+        # 早停参数
+        st.sidebar.markdown("### 早停参数")
+        use_callbacks = st.sidebar.checkbox('启用早停机制', value=True, help='当验证损失不再改善时停止训练')
+        
+        if use_callbacks:
+            patience = st.sidebar.slider(
+                '早停耐心值', 
+                3, 30, 10,
+                help='连续多少轮没有改善就停止训练'
+            )
+            
+            min_delta = st.sidebar.selectbox(
+                '最小改善值',
+                [0.00001, 0.0001, 0.001, 0.01],
+                index=1,
+                format_func=lambda x: f'{x:.5f}',
+                help='损失值需要改善多少才认为是有效的'
+            )
+            
+            reduce_lr_patience = st.sidebar.slider(
+                '学习率调整耐心值', 
+                2, 15, 5,
+                help='连续多少轮没有改善就降低学习率'
+            )
+        else:
+            patience = 10
+            min_delta = 0.0001
+            reduce_lr_patience = 5
         
         # 技术指标选择
         st.sidebar.markdown("### 技术指标")
@@ -182,7 +237,14 @@ class StockPredictionApp:
                         batch_size=batch_size,
                         use_rsi=use_rsi,
                         use_macd=use_macd,
-                        use_kdj=use_kdj
+                        use_kdj=use_kdj,
+                        l2_reg=l2_reg,
+                        dropout_rate=dropout_rate,
+                        hidden_units=hidden_units,
+                        use_callbacks=use_callbacks,
+                        patience=patience,
+                        min_delta=min_delta,
+                        reduce_lr_patience=reduce_lr_patience
                     )
                     
                     if result:
