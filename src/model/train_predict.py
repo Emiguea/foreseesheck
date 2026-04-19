@@ -3,12 +3,25 @@ import pandas as pd
 from src.data.data_fetcher import DataFetcher
 from src.data.data_preprocessor import DataPreprocessor
 from src.model.lstm_model import LSTMModel
+from src.model.gru_model import GRUModel
+from src.model.rnn_model import RNNModel
 
 class TrainPredict:
-    def __init__(self, data_dir='./data', model_dir='./models'):
+    def __init__(self, data_dir='./data', model_dir='./models', model_type='LSTM'):
         self.fetcher = DataFetcher(data_dir)
         self.preprocessor = DataPreprocessor()
-        self.model = LSTMModel(model_dir)
+        self.model_type = model_type.upper()
+        self.model_dir = model_dir
+        
+        # 根据模型类型选择相应的模型
+        if self.model_type == 'LSTM':
+            self.model = LSTMModel(model_dir)
+        elif self.model_type == 'GRU':
+            self.model = GRUModel(model_dir)
+        elif self.model_type == 'RNN':
+            self.model = RNNModel(model_dir)
+        else:
+            raise ValueError(f"不支持的模型类型: {model_type}，支持的类型: LSTM, GRU, RNN")
     
     def run_pipeline(self, symbol, start_date, end_date, seq_length=10, epochs=50, batch_size=32):
         """
@@ -42,7 +55,7 @@ class TrainPredict:
         print(f"训练集形状: {X_train.shape}, 测试集形状: {X_test.shape}")
         
         # 3. 构建模型
-        print("构建 LSTM 模型...")
+        print(f"构建 {self.model_type} 模型...")
         input_shape = (X_train.shape[1], X_train.shape[2])
         self.model.build_model(input_shape)
         
@@ -72,7 +85,7 @@ class TrainPredict:
         rmse = np.sqrt(mse)
         mape = np.mean(np.abs((y_pred_original - y_test_original) / y_test_original)) * 100
         
-        print(f"模型评估指标:")
+        print(f"模型评估指标 ({self.model_type}):")
         print(f"均方误差 (MSE): {mse:.4f}")
         print(f"均方根误差 (RMSE): {rmse:.4f}")
         print(f"平均绝对百分比误差 (MAPE): {mape:.4f}%")
@@ -86,6 +99,7 @@ class TrainPredict:
             'symbol': symbol,
             'start_date': start_date,
             'end_date': end_date,
+            'model_type': self.model_type,
             'history': history,
             'y_test': y_test_original,
             'y_pred': y_pred_original,
@@ -164,12 +178,13 @@ class TrainPredict:
         
         result = {
             'symbol': symbol,
+            'model_type': self.model_type,
             'last_date': last_date.strftime('%Y-%m-%d'),
             'future_dates': future_dates,
             'future_predictions': future_predictions_original
         }
         
-        print(f"预测未来 {future_days} 天的股价:")
+        print(f"预测未来 {future_days} 天的股价 ({self.model_type}):")
         for date, pred in zip(future_dates, future_predictions_original):
             print(f"{date}: {pred:.2f}")
         

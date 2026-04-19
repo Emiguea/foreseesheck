@@ -22,10 +22,9 @@ def get_fetcher():
     from src.data.data_fetcher import DataFetcher
     return DataFetcher()
 
-@st.cache_resource
-def get_pipeline():
+def get_pipeline(model_type='LSTM'):
     from src.model.train_predict import TrainPredict
-    return TrainPredict()
+    return TrainPredict(model_type=model_type)
 
 @st.cache_resource
 def get_visualization():
@@ -66,7 +65,6 @@ def get_stock_options():
 class StockPredictionApp:
     def __init__(self):
         self.fetcher = get_fetcher()
-        self.pipeline = get_pipeline()
         self.viz = get_visualization()
         self.stock_list = None
     
@@ -98,10 +96,19 @@ class StockPredictionApp:
         """, unsafe_allow_html=True)
         
         st.title('📈 股票价格预测系统')
-        st.write('使用 LSTM 神经网络预测股票未来价格')
+        st.write('使用 LSTM、GRU 或 RNN 神经网络预测股票未来价格')
         
         # 侧边栏设置
         st.sidebar.header('参数设置')
+        
+        # 模型类型选择
+        st.sidebar.markdown("### 模型类型")
+        model_type = st.sidebar.radio(
+            '选择模型类型',
+            ['LSTM', 'GRU', 'RNN'],
+            index=0,
+            help='选择要使用的神经网络模型类型'
+        )
         
         # 股票选择 - 使用缓存
         stock_options = get_stock_options()
@@ -140,13 +147,15 @@ class StockPredictionApp:
         col1, _, col2 = st.columns([1, 0.1, 1])
         
         with col1:
-            st.subheader('模型训练')
+            st.subheader(f'{model_type} 模型训练')
             st.write('点击下方按钮开始训练模型，训练完成后将显示评估指标和预测结果。')
             
             # 改进按钮样式
             if st.button('🚀 开始训练', key='train_button'):
-                with st.spinner('正在训练模型...'):
-                    result = self.pipeline.run_pipeline(
+                with st.spinner(f'正在训练 {model_type} 模型...'):
+                    # 根据选择的模型类型创建pipeline
+                    pipeline = get_pipeline(model_type=model_type)
+                    result = pipeline.run_pipeline(
                         stock_code, 
                         start_date.strftime('%Y-%m-%d'), 
                         end_date.strftime('%Y-%m-%d'),
@@ -156,7 +165,10 @@ class StockPredictionApp:
                     )
                     
                     if result:
-                        st.success('模型训练完成！')
+                        st.success(f'{model_type} 模型训练完成！')
+                        
+                        # 显示模型类型
+                        st.info(f'当前使用的模型类型: {model_type}')
                         
                         # 显示评估指标
                         st.subheader('模型评估指标')
@@ -183,13 +195,15 @@ class StockPredictionApp:
                         st.pyplot()
         
         with col2:
-            st.subheader('未来预测')
+            st.subheader(f'{model_type} 未来预测')
             st.write('点击下方按钮预测未来股价，预测完成后将显示未来几天的股价预测结果。')
             
             # 改进按钮样式
             if st.button('🔮 预测未来', key='predict_button'):
-                with st.spinner('正在预测未来股价...'):
-                    future_result = self.pipeline.predict_future(
+                with st.spinner(f'正在使用 {model_type} 预测未来股价...'):
+                    # 根据选择的模型类型创建pipeline
+                    pipeline = get_pipeline(model_type=model_type)
+                    future_result = pipeline.predict_future(
                         stock_code, 
                         start_date.strftime('%Y-%m-%d'), 
                         end_date.strftime('%Y-%m-%d'),
@@ -198,7 +212,10 @@ class StockPredictionApp:
                     )
                     
                     if future_result:
-                        st.success('未来股价预测完成！')
+                        st.success(f'{model_type} 未来股价预测完成！')
+                        
+                        # 显示模型类型
+                        st.info(f'当前使用的模型类型: {model_type}')
                         
                         # 显示未来预测结果
                         st.subheader('未来股价预测')
