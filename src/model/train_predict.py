@@ -48,7 +48,7 @@ class TrainPredict:
         # 2. 数据预处理
         print("数据预处理中...")
         cleaned_df = self.preprocessor.clean_data(df)
-        scaled_df, scaler = self.preprocessor.normalize_data(cleaned_df)
+        scaled_df, scaler, close_scaler = self.preprocessor.normalize_data(cleaned_df)
         X, y = self.preprocessor.create_sequences(scaled_df.values, seq_length)
         X_train, y_train, X_test, y_test = self.preprocessor.split_data(X, y)
         
@@ -67,18 +67,14 @@ class TrainPredict:
         print("预测中...")
         y_pred = self.model.predict(X_test)
         
-        # 6. 反归一化
-        # 由于我们只预测了收盘价，需要构造一个与归一化时相同形状的数组进行反归一化
+        # 6. 反归一化 - 使用收盘价的独立scaler，避免填充其他列导致的错误
+        # 由于我们只预测了收盘价，使用独立的close_scaler进行反归一化
         y_test_reshaped = y_test.reshape(-1, 1)
         y_pred_reshaped = y_pred.reshape(-1, 1)
         
-        # 构造完整的特征数组（只有收盘价和成交量两列）
-        y_test_full = np.hstack((y_test_reshaped, np.zeros_like(y_test_reshaped)))
-        y_pred_full = np.hstack((y_pred_reshaped, np.zeros_like(y_pred_reshaped)))
-        
-        # 反归一化
-        y_test_original = scaler.inverse_transform(y_test_full)[:, 0]
-        y_pred_original = scaler.inverse_transform(y_pred_full)[:, 0]
+        # 使用收盘价的独立scaler进行反归一化，不需要填充其他列
+        y_test_original = close_scaler.inverse_transform(y_test_reshaped).flatten()
+        y_pred_original = close_scaler.inverse_transform(y_pred_reshaped).flatten()
         
         # 7. 评估模型
         mse = np.mean((y_pred_original - y_test_original) ** 2)
@@ -133,7 +129,7 @@ class TrainPredict:
         
         # 数据预处理
         cleaned_df = self.preprocessor.clean_data(df)
-        scaled_df, scaler = self.preprocessor.normalize_data(cleaned_df)
+        scaled_df, scaler, close_scaler = self.preprocessor.normalize_data(cleaned_df)
         
         # 加载模型
         model_name = f"{symbol}_{start_date}_{end_date}"
@@ -150,8 +146,13 @@ class TrainPredict:
             self.model.save_model(model_name)
         
         # 准备预测数据
-        last_sequence = scaled_df.values[-seq_length:]
+        last_sequence = scaled_df.values[-seq_length:].copy()
         future_predictions = []
+        
+        # 获取最后一个已知的特征值（用于填充其他特征）
+        # 注意：这里使用最后一个已知值来填充其他特征，这是一种简化的近似方法
+        # 更精确的方法需要预测所有特征，但这会使模型更复杂
+        last_known_features = scaled_df.values[-1].copy()
         
         # 预测未来股价
         for _ in range(future_days):
@@ -162,15 +163,17 @@ class TrainPredict:
             next_pred = self.model.predict(input_data)[0, 0]
             future_predictions.append(next_pred)
             
-            # 更新序列
-            new_row = np.zeros_like(last_sequence[0])
-            new_row[0] = next_pred  # 假设第一列是收盘价
+            # 更新序列 - 修复：使用最后一个已知值填充其他特征，而不是置为0
+            new_row = last_known_features.copy()
+            new_row[0] = next_pred  # 第一列是收盘价，使用预测值
+            # 其他特征保持最后一个已知值（这是一种近似方法）
+            
             last_sequence = np.vstack([last_sequence[1:], new_row])
         
-        # 反归一化
+        # 反归一化 - 修复：使用收盘价的独立scaler，避免填充其他列导致的错误
         future_predictions_reshaped = np.array(future_predictions).reshape(-1, 1)
-        future_predictions_full = np.hstack((future_predictions_reshaped, np.zeros_like(future_predictions_reshaped)))
-        future_predictions_original = scaler.inverse_transform(future_predictions_full)[:, 0]
+        # 使用收盘价的独立scaler进行反归一化
+        future_predictions_original = close_scaler.inverse_transform(future_predictions_reshaped).flatten()
         
         # 生成未来日期
         last_date = pd.to_datetime(cleaned_df['date'].iloc[-1])

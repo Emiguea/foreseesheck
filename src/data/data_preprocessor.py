@@ -5,6 +5,7 @@ from sklearn.preprocessing import MinMaxScaler
 class DataPreprocessor:
     def __init__(self):
         self.scaler = MinMaxScaler(feature_range=(0, 1))
+        self.close_scaler = MinMaxScaler(feature_range=(0, 1))  # 专门用于收盘价的独立scaler
     
     def clean_data(self, df):
         """
@@ -41,7 +42,7 @@ class DataPreprocessor:
             columns: 需要归一化的列
             
         Returns:
-            tuple: (归一化后的数据, 缩放器)
+            tuple: (归一化后的数据, 整体缩放器, 收盘价独立缩放器)
         """
         # 选择需要归一化的列
         data = df[columns].values
@@ -49,10 +50,14 @@ class DataPreprocessor:
         # 拟合并转换数据
         scaled_data = self.scaler.fit_transform(data)
         
+        # 同时为收盘价单独拟合一个独立的scaler，便于后续反归一化
+        close_data = df[['close']].values
+        self.close_scaler.fit(close_data)
+        
         # 创建归一化后的数据框
         scaled_df = pd.DataFrame(scaled_data, columns=columns, index=df.index)
         
-        return scaled_df, self.scaler
+        return scaled_df, self.scaler, self.close_scaler
     
     def create_sequences(self, data, seq_length):
         """
