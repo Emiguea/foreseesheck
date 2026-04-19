@@ -24,7 +24,7 @@ class TrainPredict:
             raise ValueError(f"不支持的模型类型: {model_type}，支持的类型: LSTM, GRU, RNN")
     
     def run_pipeline(self, symbol, start_date, end_date, seq_length=10, epochs=50, batch_size=32,
-                       use_rsi=True, use_macd=True, use_kdj=True):
+                       use_rsi=True, use_macd=True, use_kdj=True, test_size=0.2):
         """
         完整的训练与预测流程
         
@@ -38,6 +38,7 @@ class TrainPredict:
             use_rsi: 是否使用RSI指标
             use_macd: 是否使用MACD指标
             use_kdj: 是否使用KDJ指标
+            test_size: 测试集比例
             
         Returns:
             dict: 包含训练历史、预测结果和评估指标的字典
@@ -54,6 +55,8 @@ class TrainPredict:
         cleaned_df = self.preprocessor.clean_data(df)
         
         # 添加技术指标（如果使用）
+        # 注意：技术指标的计算是基于历史数据的，不会导致数据泄露
+        # 例如：第t天的RSI是基于t-14到t-1天的数据计算的
         if use_rsi or use_macd or use_kdj:
             print("添加技术指标中...")
             cleaned_df = self.preprocessor.add_technical_indicators(
@@ -66,10 +69,54 @@ class TrainPredict:
             print(f"使用技术指标: {', '.join(indicator_info)}")
             print(f"特征列: {list(cleaned_df.columns)}")
         
-        # 归一化数据
-        scaled_df, scaler, close_scaler = self.preprocessor.normalize_data(cleaned_df)
+        # 3. 正确的归一化流程：先分割，再在训练集上fit，再transform整个数据集
+        # 这样可以避免数据泄露：缩放器只在训练集上学习参数
+        
+        # 确定训练/测试分割点（按时间顺序）
+        # 注意：需要考虑序列长度，因为测试集的第一个序列需要用到训练集末尾的数据
+        total_samples = len(cleaned_df)
+        # 计算原始分割点（不考虑序列长度）
+        original_split_idx = int(total_samples * (1 - test_size))
+        # 实际分割点：确保训练集至少包含一个完整的序列
+        # 但为了简单起见，我们先分割数据，然后在训练集上fit scaler
+        # 这样测试集的归一化是基于训练集的参数
+        
+        # 分割数据为训练集和测试集（按时间顺序）
+        split_idx = int(total_samples * (1 - test_size))
+        train_df = cleaned_df.iloc[:split_idx].copy()
+        test_df = cleaned_df.iloc[split_idx:].copy()
+        
+        print(f"总样本数: {total_samples}, 训练集: {len(train_df)}, 测试集: {len(test_df)}")
+        
+        # 在训练集上拟合缩放器
+        print("在训练集上拟合缩放器（避免数据泄露）...")
+        scaler, close_scaler, feature_cols = self.preprocessor.fit_scaler(train_df)
+        
+        # 使用同一个缩放器转换训练集和测试集
+        # 注意：这里我们转换整个数据集，因为创建序列时需要连续的数据
+        # 但缩放器是在训练集上拟合的，所以不会有数据泄露
+        scaled_df = self.preprocessor.transform_data(cleaned_df)
+        
+        print(f"特征列: {feature_cols}")
+        
+        # 创建序列
         X, y = self.preprocessor.create_sequences(scaled_df.values, seq_length)
-        X_train, y_train, X_test, y_test = self.preprocessor.split_data(X, y)
+        
+        # 分割训练/测试序列
+        # 注意：序列的数量 = 总样本数 - seq_length
+        # 训练序列的数量 = 训练集样本数 - seq_length
+        # 但如果我们在创建序列后分割，需要考虑序列的实际数量
+        
+        # 更准确的做法：根据原始数据的分割点来计算序列的分割点
+        # 原始训练集包含 split_idx 个样本
+        # 可以创建 split_idx - seq_length 个训练序列
+        train_seq_count = split_idx - seq_length
+        
+        if train_seq_count <= 0:
+            raise ValueError(f"训练集太小，无法创建序列。需要至少 {seq_length + 1} 个样本。")
+        
+        X_train, y_train = X[:train_seq_count], y[:train_seq_count]
+        X_test, y_test = X[train_seq_count:], y[train_seq_count:]
         
         print(f"训练集形状: {X_train.shape}, 测试集形状: {X_test.shape}")
         
@@ -131,6 +178,13 @@ class TrainPredict:
         """
         预测未来股价
         
+        重要说明：
+        - 如果使用了技术指标（RSI、MACD、KDJ）进行多步预测，需要注意：
+          - RSI和MACD可以只用收盘价重新计算
+          - KDJ需要最高价和最低价，这在预测时是未知的
+        - 本方法采用滚动预测策略：每步预测后，用预测的收盘价更新历史数据，
+          然后重新计算技术指标（对于KDJ使用近似方法）
+        
         Args:
             symbol: 股票代码
             start_date: 开始日期
@@ -153,13 +207,30 @@ class TrainPredict:
         # 数据预处理
         cleaned_df = self.preprocessor.clean_data(df)
         
+        # 保存原始价格数据（用于重新计算技术指标）
+        # 我们需要保存足够的历史数据来计算技术指标
+        # RSI需要至少14天，MACD需要至少26天，KDJ需要至少9天
+        history_df = cleaned_df.copy()
+        
         # 添加技术指标（如果使用）
         if use_rsi or use_macd or use_kdj:
+            print("添加技术指标中...")
             cleaned_df = self.preprocessor.add_technical_indicators(
                 cleaned_df, use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj
             )
+            indicator_info = []
+            if use_rsi: indicator_info.append("RSI")
+            if use_macd: indicator_info.append("MACD")
+            if use_kdj: indicator_info.append("KDJ")
+            print(f"使用技术指标: {', '.join(indicator_info)}")
+            
+            # 对于多步预测，如果使用了KDJ，给出警告
+            if future_days > 1 and use_kdj:
+                print("警告：KDJ指标需要最高价和最低价，在多步预测中使用近似方法（假设最高价=最低价=收盘价）")
         
         # 归一化数据
+        # 注意：这里我们使用整个数据集来拟合scaler，因为在预测时没有训练/测试分割
+        # 这与训练时不同，训练时我们只在训练集上拟合scaler
         scaled_df, scaler, close_scaler = self.preprocessor.normalize_data(cleaned_df)
         
         # 加载模型
@@ -169,41 +240,82 @@ class TrainPredict:
         except FileNotFoundError:
             print("模型不存在，开始训练...")
             # 训练模型
-            X, y = self.preprocessor.create_sequences(scaled_df.values, seq_length)
-            X_train, y_train, _, _ = self.preprocessor.split_data(X, y)
-            input_shape = (X_train.shape[1], X_train.shape[2])
-            self.model.build_model(input_shape)
-            self.model.train(X_train, y_train, epochs=50, batch_size=32)
-            self.model.save_model(model_name)
+            result = self.run_pipeline(
+                symbol, start_date, end_date, 
+                seq_length=seq_length, epochs=50, batch_size=32,
+                use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj
+            )
+            if result is None:
+                print("模型训练失败")
+                return None
         
         # 准备预测数据
-        last_sequence = scaled_df.values[-seq_length:].copy()
-        future_predictions = []
+        # 如果使用了技术指标且预测天数>1，我们需要采用滚动预测策略
+        # 每步预测后，重新计算技术指标
         
-        # 获取最后一个已知的特征值（用于填充其他特征）
-        # 注意：这里使用最后一个已知值来填充其他特征，这是一种简化的近似方法
-        # 更精确的方法需要预测所有特征，但这会使模型更复杂
-        last_known_features = scaled_df.values[-1].copy()
+        if future_days == 1 or not (use_rsi or use_macd or use_kdj):
+            # 单步预测或不使用技术指标：直接使用最后一个序列
+            last_sequence = scaled_df.values[-seq_length:].copy()
+            future_predictions = []
+            
+            for _ in range(future_days):
+                input_data = last_sequence.reshape(1, seq_length, scaled_df.shape[1])
+                next_pred = self.model.predict(input_data)[0, 0]
+                future_predictions.append(next_pred)
+                
+                # 更新序列（使用最后一个已知值填充其他特征）
+                last_known_features = scaled_df.values[-1].copy() if _ == 0 else last_sequence[-1].copy()
+                new_row = last_known_features.copy()
+                new_row[0] = next_pred
+                last_sequence = np.vstack([last_sequence[1:], new_row])
+        else:
+            # 多步预测且使用技术指标：采用滚动预测策略
+            # 每步预测后，用预测的收盘价更新历史数据，然后重新计算技术指标
+            
+            future_predictions = []
+            current_history = history_df.copy()  # 当前的历史数据（原始价格）
+            
+            for day in range(future_days):
+                # 第一步：使用原始数据
+                if day > 0:
+                    # 后续步骤：需要用预测的收盘价更新历史数据
+                    # 获取上一步的预测值（需要反归一化）
+                    last_pred_scaled = future_predictions[-1]
+                    last_pred_original = close_scaler.inverse_transform([[last_pred_scaled]])[0, 0]
+                    
+                    # 创建新的价格数据行
+                    # 对于KDJ，我们需要最高价和最低价，这里使用近似方法
+                    # 假设最高价=最低价=收盘价（这是一个很强的假设，但比保持原值好）
+                    new_row = {
+                        'open': last_pred_original,  # 近似：开盘价=收盘价
+                        'close': last_pred_original,
+                        'high': last_pred_original,   # 近似：最高价=收盘价
+                        'low': last_pred_original,    # 近似：最低价=收盘价
+                        'volume': current_history['volume'].iloc[-1]  # 使用最后一个已知成交量
+                    }
+                    
+                    # 将新行添加到历史数据
+                    new_row_df = pd.DataFrame([new_row])
+                    current_history = pd.concat([current_history, new_row_df], ignore_index=True)
+                
+                # 重新计算技术指标
+                current_with_indicators = self.preprocessor.add_technical_indicators(
+                    current_history, use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj
+                )
+                
+                # 归一化（使用之前拟合的scaler）
+                current_scaled = self.preprocessor.transform_data(current_with_indicators)
+                
+                # 获取最后一个序列
+                last_sequence = current_scaled.values[-seq_length:].copy()
+                
+                # 预测
+                input_data = last_sequence.reshape(1, seq_length, current_scaled.shape[1])
+                next_pred = self.model.predict(input_data)[0, 0]
+                future_predictions.append(next_pred)
         
-        # 预测未来股价
-        for _ in range(future_days):
-            # 重塑输入数据
-            input_data = last_sequence.reshape(1, seq_length, scaled_df.shape[1])
-            
-            # 预测
-            next_pred = self.model.predict(input_data)[0, 0]
-            future_predictions.append(next_pred)
-            
-            # 更新序列 - 修复：使用最后一个已知值填充其他特征，而不是置为0
-            new_row = last_known_features.copy()
-            new_row[0] = next_pred  # 第一列是收盘价，使用预测值
-            # 其他特征保持最后一个已知值（这是一种近似方法）
-            
-            last_sequence = np.vstack([last_sequence[1:], new_row])
-        
-        # 反归一化 - 修复：使用收盘价的独立scaler，避免填充其他列导致的错误
+        # 反归一化 - 使用收盘价的独立scaler
         future_predictions_reshaped = np.array(future_predictions).reshape(-1, 1)
-        # 使用收盘价的独立scaler进行反归一化
         future_predictions_original = close_scaler.inverse_transform(future_predictions_reshaped).flatten()
         
         # 生成未来日期

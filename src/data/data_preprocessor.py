@@ -6,6 +6,7 @@ class DataPreprocessor:
     def __init__(self):
         self.scaler = MinMaxScaler(feature_range=(0, 1))
         self.close_scaler = MinMaxScaler(feature_range=(0, 1))  # 专门用于收盘价的独立scaler
+        self.feature_columns = None  # 记录特征列顺序
         # 延迟导入技术指标模块
         self._indicators = None
     
@@ -83,9 +84,78 @@ class DataPreprocessor:
         
         return df_with_indicators[cols_to_keep]
     
+    def fit_scaler(self, df, columns=None):
+        """
+        仅拟合缩放器（在训练集上），不进行转换
+        这是为了避免数据泄露：缩放器只在训练集上学习参数
+        
+        Args:
+            df: 用于拟合缩放器的数据（通常是训练集）
+            columns: 需要归一化的列，如果为None则使用所有数值列
+            
+        Returns:
+            tuple: (整体缩放器, 收盘价独立缩放器, 特征列名列表)
+        """
+        # 如果没有指定列，使用所有数值列
+        if columns is None:
+            columns = df.select_dtypes(include=[np.number]).columns.tolist()
+        
+        # 确保'close'列在第一位，这样create_sequences可以正确工作
+        if 'close' in columns:
+            columns.remove('close')
+            columns = ['close'] + columns
+        
+        # 记录特征列顺序
+        self.feature_columns = columns
+        
+        # 选择需要归一化的列
+        data = df[columns].values
+        
+        # 仅拟合缩放器，不进行转换
+        self.scaler.fit(data)
+        
+        # 同时为收盘价单独拟合一个独立的scaler，便于后续反归一化
+        if 'close' in df.columns:
+            close_data = df[['close']].values
+            self.close_scaler.fit(close_data)
+        
+        return self.scaler, self.close_scaler, self.feature_columns
+    
+    def transform_data(self, df):
+        """
+        使用已拟合的缩放器转换数据
+        注意：必须先调用fit_scaler方法
+        
+        Args:
+            df: 需要转换的数据
+            
+        Returns:
+            pandas.DataFrame: 归一化后的数据
+        """
+        if self.feature_columns is None:
+            raise ValueError("请先调用fit_scaler方法拟合缩放器")
+        
+        # 确保包含所有需要的列
+        for col in self.feature_columns:
+            if col not in df.columns:
+                raise ValueError(f"缺少必要的列: {col}")
+        
+        # 选择需要归一化的列
+        data = df[self.feature_columns].values
+        
+        # 使用已拟合的缩放器进行转换
+        scaled_data = self.scaler.transform(data)
+        
+        # 创建归一化后的数据框
+        scaled_df = pd.DataFrame(scaled_data, columns=self.feature_columns, index=df.index)
+        
+        return scaled_df
+    
     def normalize_data(self, df, columns=None):
         """
-        数据归一化
+        数据归一化（fit + transform）
+        注意：此方法在整个数据集上拟合缩放器，可能导致数据泄露。
+        建议使用 fit_scaler + transform_data 的方式，先在训练集上fit，再transform整个数据集。
         
         Args:
             df: 清洗后的数据（可能包含技术指标）
@@ -102,6 +172,9 @@ class DataPreprocessor:
         if 'close' in columns:
             columns.remove('close')
             columns = ['close'] + columns
+        
+        # 记录特征列顺序
+        self.feature_columns = columns
         
         # 选择需要归一化的列
         data = df[columns].values
