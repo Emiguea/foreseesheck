@@ -1,0 +1,201 @@
+import numpy as np
+import pandas as pd
+from src.data.data_fetcher import DataFetcher
+from src.data.data_preprocessor import DataPreprocessor
+from src.model.lstm_model import LSTMModel
+from src.model.gru_model import GRUModel
+from src.model.rnn_model import RNNModel
+
+class TrainPredict:
+    def __init__(self, data_dir='./data', model_dir='./models', model_type='LSTM'):
+        self.fetcher = DataFetcher(data_dir)
+        self.preprocessor = DataPreprocessor()
+        self.model_type = model_type.upper()
+        self.model_dir = model_dir
+        
+        # 根据模型类型选择相应的模型
+        if self.model_type == 'LSTM':
+            self.model = LSTMModel(model_dir)
+        elif self.model_type == 'GRU':
+            self.model = GRUModel(model_dir)
+        elif self.model_type == 'RNN':
+            self.model = RNNModel(model_dir)
+        else:
+            raise ValueError(f"不支持的模型类型: {model_type}，支持的类型: LSTM, GRU, RNN")
+    
+    def run_pipeline(self, symbol, start_date, end_date, seq_length=10, epochs=50, batch_size=32):
+        """
+        完整的训练与预测流程
+        
+        Args:
+            symbol: 股票代码
+            start_date: 开始日期
+            end_date: 结束日期
+            seq_length: 序列长度
+            epochs: 训练轮数
+            batch_size: 批次大小
+            
+        Returns:
+            dict: 包含训练历史、预测结果和评估指标的字典
+        """
+        # 1. 获取数据
+        print(f"获取股票 {symbol} 的历史数据...")
+        df = self.fetcher.fetch_stock_data(symbol, start_date, end_date)
+        if df is None:
+            print("数据获取失败，退出流程")
+            return None
+        
+        # 2. 数据预处理
+        print("数据预处理中...")
+        cleaned_df = self.preprocessor.clean_data(df)
+        scaled_df, scaler = self.preprocessor.normalize_data(cleaned_df)
+        X, y = self.preprocessor.create_sequences(scaled_df.values, seq_length)
+        X_train, y_train, X_test, y_test = self.preprocessor.split_data(X, y)
+        
+        print(f"训练集形状: {X_train.shape}, 测试集形状: {X_test.shape}")
+        
+        # 3. 构建模型
+        print(f"构建 {self.model_type} 模型...")
+        input_shape = (X_train.shape[1], X_train.shape[2])
+        self.model.build_model(input_shape)
+        
+        # 4. 训练模型
+        print("训练模型中...")
+        history = self.model.train(X_train, y_train, epochs=epochs, batch_size=batch_size)
+        
+        # 5. 预测
+        print("预测中...")
+        y_pred = self.model.predict(X_test)
+        
+        # 6. 反归一化
+        # 由于我们只预测了收盘价，需要构造一个与归一化时相同形状的数组进行反归一化
+        y_test_reshaped = y_test.reshape(-1, 1)
+        y_pred_reshaped = y_pred.reshape(-1, 1)
+        
+        # 构造完整的特征数组（只有收盘价和成交量两列）
+        y_test_full = np.hstack((y_test_reshaped, np.zeros_like(y_test_reshaped)))
+        y_pred_full = np.hstack((y_pred_reshaped, np.zeros_like(y_pred_reshaped)))
+        
+        # 反归一化
+        y_test_original = scaler.inverse_transform(y_test_full)[:, 0]
+        y_pred_original = scaler.inverse_transform(y_pred_full)[:, 0]
+        
+        # 7. 评估模型
+        mse = np.mean((y_pred_original - y_test_original) ** 2)
+        rmse = np.sqrt(mse)
+        mape = np.mean(np.abs((y_pred_original - y_test_original) / y_test_original)) * 100
+        
+        print(f"模型评估指标 ({self.model_type}):")
+        print(f"均方误差 (MSE): {mse:.4f}")
+        print(f"均方根误差 (RMSE): {rmse:.4f}")
+        print(f"平均绝对百分比误差 (MAPE): {mape:.4f}%")
+        
+        # 8. 保存模型
+        model_name = f"{symbol}_{start_date}_{end_date}"
+        self.model.save_model(model_name)
+        
+        # 9. 准备结果
+        result = {
+            'symbol': symbol,
+            'start_date': start_date,
+            'end_date': end_date,
+            'model_type': self.model_type,
+            'history': history,
+            'y_test': y_test_original,
+            'y_pred': y_pred_original,
+            'mse': mse,
+            'rmse': rmse,
+            'mape': mape,
+            'dates': cleaned_df['date'].iloc[-len(y_test_original):].values
+        }
+        
+        return result
+    
+    def predict_future(self, symbol, start_date, end_date, future_days=5, seq_length=10):
+        """
+        预测未来股价
+        
+        Args:
+            symbol: 股票代码
+            start_date: 开始日期
+            end_date: 结束日期
+            future_days: 预测未来天数
+            seq_length: 序列长度
+            
+        Returns:
+            dict: 包含未来预测结果的字典
+        """
+        # 获取数据
+        df = self.fetcher.fetch_stock_data(symbol, start_date, end_date)
+        if df is None:
+            print("数据获取失败，退出流程")
+            return None
+        
+        # 数据预处理
+        cleaned_df = self.preprocessor.clean_data(df)
+        scaled_df, scaler = self.preprocessor.normalize_data(cleaned_df)
+        
+        # 加载模型
+        model_name = f"{symbol}_{start_date}_{end_date}"
+        try:
+            self.model.load_model(model_name)
+        except FileNotFoundError:
+            print("模型不存在，开始训练...")
+            # 训练模型
+            X, y = self.preprocessor.create_sequences(scaled_df.values, seq_length)
+            X_train, y_train, _, _ = self.preprocessor.split_data(X, y)
+            input_shape = (X_train.shape[1], X_train.shape[2])
+            self.model.build_model(input_shape)
+            self.model.train(X_train, y_train, epochs=50, batch_size=32)
+            self.model.save_model(model_name)
+        
+        # 准备预测数据
+        last_sequence = scaled_df.values[-seq_length:]
+        future_predictions = []
+        
+        # 预测未来股价
+        for _ in range(future_days):
+            # 重塑输入数据
+            input_data = last_sequence.reshape(1, seq_length, scaled_df.shape[1])
+            
+            # 预测
+            next_pred = self.model.predict(input_data)[0, 0]
+            future_predictions.append(next_pred)
+            
+            # 更新序列
+            new_row = np.zeros_like(last_sequence[0])
+            new_row[0] = next_pred  # 假设第一列是收盘价
+            last_sequence = np.vstack([last_sequence[1:], new_row])
+        
+        # 反归一化
+        future_predictions_reshaped = np.array(future_predictions).reshape(-1, 1)
+        future_predictions_full = np.hstack((future_predictions_reshaped, np.zeros_like(future_predictions_reshaped)))
+        future_predictions_original = scaler.inverse_transform(future_predictions_full)[:, 0]
+        
+        # 生成未来日期
+        last_date = pd.to_datetime(cleaned_df['date'].iloc[-1])
+        future_dates = [(last_date + pd.Timedelta(days=i+1)).strftime('%Y-%m-%d') for i in range(future_days)]
+        
+        result = {
+            'symbol': symbol,
+            'model_type': self.model_type,
+            'last_date': last_date.strftime('%Y-%m-%d'),
+            'future_dates': future_dates,
+            'future_predictions': future_predictions_original
+        }
+        
+        print(f"预测未来 {future_days} 天的股价 ({self.model_type}):")
+        for date, pred in zip(future_dates, future_predictions_original):
+            print(f"{date}: {pred:.2f}")
+        
+        return result
+
+if __name__ == "__main__":
+    # 示例用法
+    pipeline = TrainPredict()
+    
+    # 运行完整流程
+    result = pipeline.run_pipeline('sh600000', '2020-01-01', '2023-12-31', seq_length=10, epochs=50, batch_size=32)
+    
+    # 预测未来
+    future_result = pipeline.predict_future('sh600000', '2020-01-01', '2023-12-31', future_days=5, seq_length=10)
