@@ -1,5 +1,7 @@
 import pandas as pd
 import numpy as np
+import os
+import joblib  # 用于保存和加载sklearn的scaler
 from sklearn.preprocessing import MinMaxScaler
 
 class DataPreprocessor:
@@ -270,6 +272,84 @@ class DataPreprocessor:
         X_test, y_test = X[split_idx:], y[split_idx:]
         
         return X_train, y_train, X_test, y_test
+    
+    def save_scaler(self, filepath):
+        """
+        保存当前的scaler状态到文件
+        
+        重要：这是为了确保训练时和预测时使用相同的归一化参数
+        训练时保存，预测时加载
+        
+        Args:
+            filepath: 保存路径（不包含后缀，会自动添加后缀）
+        """
+        # 确保目录存在
+        os.makedirs(os.path.dirname(filepath), exist_ok=True)
+        
+        # 保存整体scaler
+        scaler_path = f"{filepath}_scaler.pkl"
+        joblib.dump(self.scaler, scaler_path)
+        
+        # 保存收盘价独立scaler
+        close_scaler_path = f"{filepath}_close_scaler.pkl"
+        joblib.dump(self.close_scaler, close_scaler_path)
+        
+        # 保存特征列顺序
+        feature_columns_path = f"{filepath}_feature_columns.pkl"
+        joblib.dump(self.feature_columns, feature_columns_path)
+        
+        print(f"Scaler已保存到: {filepath}")
+        print(f"  - 整体scaler: {scaler_path}")
+        print(f"  - 收盘价scaler: {close_scaler_path}")
+        print(f"  - 特征列: {self.feature_columns}")
+    
+    def load_scaler(self, filepath):
+        """
+        从文件加载scaler状态
+        
+        重要：这确保预测时使用与训练时相同的归一化参数
+        预测时加载训练时保存的scaler
+        
+        Args:
+            filepath: 保存路径（不包含后缀，与save_scaler时相同）
+            
+        Returns:
+            bool: 是否加载成功
+        """
+        # 检查文件是否存在
+        scaler_path = f"{filepath}_scaler.pkl"
+        close_scaler_path = f"{filepath}_close_scaler.pkl"
+        feature_columns_path = f"{filepath}_feature_columns.pkl"
+        
+        if not os.path.exists(scaler_path):
+            print(f"警告: Scaler文件不存在: {scaler_path}")
+            return False
+        
+        # 加载整体scaler
+        self.scaler = joblib.load(scaler_path)
+        
+        # 加载收盘价独立scaler
+        if os.path.exists(close_scaler_path):
+            self.close_scaler = joblib.load(close_scaler_path)
+        
+        # 加载特征列顺序
+        if os.path.exists(feature_columns_path):
+            self.feature_columns = joblib.load(feature_columns_path)
+        
+        print(f"Scaler已从 {filepath} 加载")
+        print(f"  - 特征列: {self.feature_columns}")
+        
+        return True
+    
+    def is_scaler_fitted(self):
+        """
+        检查scaler是否已经拟合
+        
+        Returns:
+            bool: scaler是否已经拟合
+        """
+        # MinMaxScaler拟合后会有data_min_属性
+        return hasattr(self.scaler, 'data_min_') and self.feature_columns is not None
 
 if __name__ == "__main__":
     # 示例用法

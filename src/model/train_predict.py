@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import os
 from src.data.data_fetcher import DataFetcher
 from src.data.data_preprocessor import DataPreprocessor
 from src.model.lstm_model import LSTMModel
@@ -189,6 +190,12 @@ class TrainPredict:
         model_name = f"{symbol}_{start_date}_{end_date}"
         self.model.save_model(model_name)
         
+        # 8.1 保存scaler - 重要！确保训练和预测使用相同的归一化参数
+        # scaler是在训练集上fit的，需要保存以便预测时使用
+        # 保存路径与模型一致，方便查找
+        scaler_path = os.path.join(self.model.model_dir, model_name)
+        self.preprocessor.save_scaler(scaler_path)
+        
         # 9. 准备结果
         result = {
             'symbol': symbol,
@@ -212,7 +219,12 @@ class TrainPredict:
         """
         预测未来股价
         
-        重要说明：
+        重要说明 - 归一化一致性：
+        - 【关键修复】：训练时scaler只在训练集（前80%）上fit
+        - 【关键修复】：预测时必须加载训练时保存的scaler，不能重新fit
+        - 如果重新fit scaler，训练和预测使用不同的归一化参数，结果完全错误！
+        
+        多步预测注意事项：
         - 如果使用了技术指标进行多步预测，需要注意：
           - RSI和MACD可以只用收盘价重新计算
           - KDJ需要最高价和最低价，这在预测时是未知的
@@ -275,18 +287,28 @@ class TrainPredict:
                 if use_volume_divergence:
                     print("警告：量价背离特征需要成交量，在多步预测中使用近似方法（保持最后一个已知成交量）")
         
-        # 归一化数据
-        # 注意：这里我们使用整个数据集来拟合scaler，因为在预测时没有训练/测试分割
-        # 这与训练时不同，训练时我们只在训练集上拟合scaler
-        scaled_df, scaler, close_scaler = self.preprocessor.normalize_data(cleaned_df)
-        
-        # 加载模型
+        # 加载模型和scaler
         model_name = f"{symbol}_{start_date}_{end_date}"
+        scaler_path = os.path.join(self.model.model_dir, model_name)
+        
+        # 标记是否需要训练
+        need_training = False
+        
+        # 尝试加载模型
         try:
             self.model.load_model(model_name)
+            print(f"模型已加载: {model_name}")
         except FileNotFoundError:
-            print("模型不存在，开始训练...")
-            # 训练模型
+            print("模型不存在，需要训练...")
+            need_training = True
+        
+        # 尝试加载scaler
+        scaler_loaded = self.preprocessor.load_scaler(scaler_path)
+        
+        # 如果模型不存在 或 scaler不存在，需要训练
+        if need_training or not scaler_loaded:
+            print("模型或scaler不存在，开始训练...")
+            # 训练模型（训练时会保存模型和scaler）
             result = self.run_pipeline(
                 symbol, start_date, end_date, 
                 seq_length=seq_length, epochs=50, batch_size=32,
@@ -296,6 +318,43 @@ class TrainPredict:
             if result is None:
                 print("模型训练失败")
                 return None
+            
+            # 重新加载scaler（训练后已保存）
+            scaler_loaded = self.preprocessor.load_scaler(scaler_path)
+            if not scaler_loaded:
+                print("错误：训练后仍无法加载scaler")
+                return None
+        
+        # 【关键修复】：使用加载的scaler进行transform，不重新fit！
+        # 训练时scaler在训练集（前80%）上fit
+        # 预测时必须使用相同的scaler进行transform
+        # 如果重新fit，归一化参数不同，结果完全错误！
+        
+        print("\n使用训练时保存的scaler进行归一化（不重新fit）...")
+        print(f"Scaler特征列: {self.preprocessor.feature_columns}")
+        
+        # 检查数据是否包含所有需要的列
+        missing_cols = [col for col in self.preprocessor.feature_columns if col not in cleaned_df.columns]
+        if missing_cols:
+            print(f"警告：数据缺少以下列: {missing_cols}")
+            print("这可能是因为训练时和预测时使用的技术指标不同")
+            print("建议：使用与训练时相同的技术指标设置")
+        
+        # 使用加载的scaler进行transform
+        try:
+            scaled_df = self.preprocessor.transform_data(cleaned_df)
+        except ValueError as e:
+            print(f"归一化错误: {e}")
+            print("\n可能的原因：")
+            print("1. 训练时和预测时使用的技术指标不同")
+            print("2. 训练时使用的特征在预测时不可用")
+            print("\n建议：")
+            print("1. 确保使用与训练时相同的技术指标设置")
+            print("2. 或者重新训练模型，使用当前的技术指标设置")
+            return None
+        
+        # 获取close_scaler用于反归一化
+        close_scaler = self.preprocessor.close_scaler
         
         # 准备预测数据
         # 如果使用了技术指标且预测天数>1，我们需要采用滚动预测策略
@@ -348,7 +407,9 @@ class TrainPredict:
                 
                 # 重新计算技术指标
                 current_with_indicators = self.preprocessor.add_technical_indicators(
-                    current_history, use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj
+                    current_history, 
+                    use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj,
+                    use_obv=use_obv, use_volume_divergence=use_volume_divergence
                 )
                 
                 # 归一化（使用之前拟合的scaler）
