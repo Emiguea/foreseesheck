@@ -45,7 +45,8 @@ class DataPreprocessor:
         
         return df
     
-    def add_technical_indicators(self, df, use_rsi=True, use_macd=True, use_kdj=True):
+    def add_technical_indicators(self, df, use_rsi=True, use_macd=True, use_kdj=True,
+                                   use_obv=True, use_volume_divergence=True):
         """
         添加技术指标
         
@@ -54,12 +55,14 @@ class DataPreprocessor:
             use_rsi: 是否使用RSI指标
             use_macd: 是否使用MACD指标
             use_kdj: 是否使用KDJ指标
+            use_obv: 是否使用OBV（能量潮）指标
+            use_volume_divergence: 是否使用量价背离特征
             
         Returns:
             pandas.DataFrame: 添加了技术指标的数据
         """
         # 如果不使用任何指标，直接返回原始数据
-        if not use_rsi and not use_macd and not use_kdj:
+        if not use_rsi and not use_macd and not use_kdj and not use_obv and not use_volume_divergence:
             return df
         
         # 添加所有技术指标
@@ -73,6 +76,10 @@ class DataPreprocessor:
             indicator_cols.extend(['macd', 'macd_signal', 'macd_hist'])
         if use_kdj:
             indicator_cols.extend(['k', 'd', 'j'])
+        if use_obv:
+            indicator_cols.extend(['obv', 'obv_ma', 'obv_divergence'])
+        if use_volume_divergence:
+            indicator_cols.extend(['price_change_pct', 'volume_change_pct', 'price_volume_divergence'])
         
         # 只保留基础数据和选中的技术指标
         # 基础数据列：open, close, high, low, volume

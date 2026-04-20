@@ -201,19 +201,36 @@ class StockPredictionApp:
         # 技术指标选择
         st.sidebar.markdown("### 技术指标")
         st.sidebar.markdown("选择用于预测的技术指标")
+        
+        # 价格动量指标
+        st.sidebar.markdown("#### 价格动量指标")
         use_rsi = st.sidebar.checkbox('RSI（相对强弱指标）', value=True)
         use_macd = st.sidebar.checkbox('MACD（指数平滑异同移动平均线）', value=True)
         use_kdj = st.sidebar.checkbox('KDJ（随机指标）', value=True)
+        
+        # 成交量指标
+        st.sidebar.markdown("#### 成交量指标")
+        use_obv = st.sidebar.checkbox('OBV（能量潮指标）', value=True, help='将成交量与价格变动联系起来的指标')
+        use_volume_divergence = st.sidebar.checkbox('量价背离特征', value=True, help='价格与成交量之间的不一致关系')
         
         # 显示当前使用的特征信息
         st.sidebar.markdown("---")
         st.sidebar.markdown("### 当前特征")
         feature_info = "基础特征: 收盘价、成交量"
+        
+        # 价格动量指标
         if use_rsi or use_macd or use_kdj:
-            feature_info += "\n技术指标: "
+            feature_info += "\n价格动量指标: "
             if use_rsi: feature_info += "RSI "
             if use_macd: feature_info += "MACD "
             if use_kdj: feature_info += "KDJ"
+        
+        # 成交量指标
+        if use_obv or use_volume_divergence:
+            feature_info += "\n成交量指标: "
+            if use_obv: feature_info += "OBV "
+            if use_volume_divergence: feature_info += "量价背离"
+        
         st.sidebar.info(feature_info)
         
         # 主界面 - 使用三列布局，中间留空作为分隔
@@ -230,7 +247,7 @@ class StockPredictionApp:
                     pipeline = get_pipeline(model_type=model_type)
                     result = pipeline.run_pipeline(
                         stock_code, 
-                        start_date.strftime('%Y-%m-%d'), 
+                        start_date.strftime('%Y-%m-%d'),
                         end_date.strftime('%Y-%m-%d'),
                         seq_length=seq_length,
                         epochs=epochs,
@@ -238,6 +255,8 @@ class StockPredictionApp:
                         use_rsi=use_rsi,
                         use_macd=use_macd,
                         use_kdj=use_kdj,
+                        use_obv=use_obv,
+                        use_volume_divergence=use_volume_divergence,
                         l2_reg=l2_reg,
                         dropout_rate=dropout_rate,
                         hidden_units=hidden_units,
@@ -287,14 +306,16 @@ class StockPredictionApp:
                     # 根据选择的模型类型创建pipeline
                     pipeline = get_pipeline(model_type=model_type)
                     future_result = pipeline.predict_future(
-                        stock_code, 
-                        start_date.strftime('%Y-%m-%d'), 
+                        stock_code,
+                        start_date.strftime('%Y-%m-%d'),
                         end_date.strftime('%Y-%m-%d'),
                         future_days=future_days,
                         seq_length=seq_length,
                         use_rsi=use_rsi,
                         use_macd=use_macd,
-                        use_kdj=use_kdj
+                        use_kdj=use_kdj,
+                        use_obv=use_obv,
+                        use_volume_divergence=use_volume_divergence
                     )
                     
                     if future_result:

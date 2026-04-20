@@ -24,7 +24,9 @@ class TrainPredict:
             raise ValueError(f"不支持的模型类型: {model_type}，支持的类型: LSTM, GRU, RNN")
     
     def run_pipeline(self, symbol, start_date, end_date, seq_length=10, epochs=100, batch_size=32,
-                       use_rsi=True, use_macd=True, use_kdj=True, test_size=0.2,
+                       use_rsi=True, use_macd=True, use_kdj=True, 
+                       use_obv=True, use_volume_divergence=True,
+                       test_size=0.2,
                        l2_reg=0.001, dropout_rate=0.2, hidden_units=50,
                        use_callbacks=True, patience=10, min_delta=0.0001, reduce_lr_patience=5):
         """
@@ -40,6 +42,8 @@ class TrainPredict:
             use_rsi: 是否使用RSI指标
             use_macd: 是否使用MACD指标
             use_kdj: 是否使用KDJ指标
+            use_obv: 是否使用OBV（能量潮）指标
+            use_volume_divergence: 是否使用量价背离特征
             test_size: 测试集比例
             l2_reg: L2 正则化系数，默认为 0.001
             dropout_rate: Dropout 层的 dropout 率，默认为 0.2
@@ -66,15 +70,19 @@ class TrainPredict:
         # 添加技术指标（如果使用）
         # 注意：技术指标的计算是基于历史数据的，不会导致数据泄露
         # 例如：第t天的RSI是基于t-14到t-1天的数据计算的
-        if use_rsi or use_macd or use_kdj:
+        if use_rsi or use_macd or use_kdj or use_obv or use_volume_divergence:
             print("添加技术指标中...")
             cleaned_df = self.preprocessor.add_technical_indicators(
-                cleaned_df, use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj
+                cleaned_df, 
+                use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj,
+                use_obv=use_obv, use_volume_divergence=use_volume_divergence
             )
             indicator_info = []
             if use_rsi: indicator_info.append("RSI")
             if use_macd: indicator_info.append("MACD")
             if use_kdj: indicator_info.append("KDJ")
+            if use_obv: indicator_info.append("OBV")
+            if use_volume_divergence: indicator_info.append("量价背离")
             print(f"使用技术指标: {', '.join(indicator_info)}")
             print(f"特征列: {list(cleaned_df.columns)}")
         
@@ -199,16 +207,18 @@ class TrainPredict:
         return result
     
     def predict_future(self, symbol, start_date, end_date, future_days=5, seq_length=10,
-                       use_rsi=True, use_macd=True, use_kdj=True):
+                       use_rsi=True, use_macd=True, use_kdj=True,
+                       use_obv=True, use_volume_divergence=True):
         """
         预测未来股价
         
         重要说明：
-        - 如果使用了技术指标（RSI、MACD、KDJ）进行多步预测，需要注意：
+        - 如果使用了技术指标进行多步预测，需要注意：
           - RSI和MACD可以只用收盘价重新计算
           - KDJ需要最高价和最低价，这在预测时是未知的
+          - OBV需要成交量，这在预测时也是未知的
         - 本方法采用滚动预测策略：每步预测后，用预测的收盘价更新历史数据，
-          然后重新计算技术指标（对于KDJ使用近似方法）
+          然后重新计算技术指标（对于需要未知数据的指标使用近似方法）
         
         Args:
             symbol: 股票代码
@@ -219,6 +229,8 @@ class TrainPredict:
             use_rsi: 是否使用RSI指标
             use_macd: 是否使用MACD指标
             use_kdj: 是否使用KDJ指标
+            use_obv: 是否使用OBV（能量潮）指标
+            use_volume_divergence: 是否使用量价背离特征
             
         Returns:
             dict: 包含未来预测结果的字典
@@ -235,23 +247,33 @@ class TrainPredict:
         # 保存原始价格数据（用于重新计算技术指标）
         # 我们需要保存足够的历史数据来计算技术指标
         # RSI需要至少14天，MACD需要至少26天，KDJ需要至少9天
+        # OBV是累积指标，需要整个历史数据
         history_df = cleaned_df.copy()
         
         # 添加技术指标（如果使用）
-        if use_rsi or use_macd or use_kdj:
+        if use_rsi or use_macd or use_kdj or use_obv or use_volume_divergence:
             print("添加技术指标中...")
             cleaned_df = self.preprocessor.add_technical_indicators(
-                cleaned_df, use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj
+                cleaned_df, 
+                use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj,
+                use_obv=use_obv, use_volume_divergence=use_volume_divergence
             )
             indicator_info = []
             if use_rsi: indicator_info.append("RSI")
             if use_macd: indicator_info.append("MACD")
             if use_kdj: indicator_info.append("KDJ")
+            if use_obv: indicator_info.append("OBV")
+            if use_volume_divergence: indicator_info.append("量价背离")
             print(f"使用技术指标: {', '.join(indicator_info)}")
             
-            # 对于多步预测，如果使用了KDJ，给出警告
-            if future_days > 1 and use_kdj:
-                print("警告：KDJ指标需要最高价和最低价，在多步预测中使用近似方法（假设最高价=最低价=收盘价）")
+            # 对于多步预测，如果使用了需要未知数据的指标，给出警告
+            if future_days > 1:
+                if use_kdj:
+                    print("警告：KDJ指标需要最高价和最低价，在多步预测中使用近似方法（假设最高价=最低价=收盘价）")
+                if use_obv:
+                    print("警告：OBV指标需要成交量，在多步预测中使用近似方法（保持最后一个已知成交量）")
+                if use_volume_divergence:
+                    print("警告：量价背离特征需要成交量，在多步预测中使用近似方法（保持最后一个已知成交量）")
         
         # 归一化数据
         # 注意：这里我们使用整个数据集来拟合scaler，因为在预测时没有训练/测试分割
@@ -268,7 +290,8 @@ class TrainPredict:
             result = self.run_pipeline(
                 symbol, start_date, end_date, 
                 seq_length=seq_length, epochs=50, batch_size=32,
-                use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj
+                use_rsi=use_rsi, use_macd=use_macd, use_kdj=use_kdj,
+                use_obv=use_obv, use_volume_divergence=use_volume_divergence
             )
             if result is None:
                 print("模型训练失败")
@@ -278,7 +301,7 @@ class TrainPredict:
         # 如果使用了技术指标且预测天数>1，我们需要采用滚动预测策略
         # 每步预测后，重新计算技术指标
         
-        if future_days == 1 or not (use_rsi or use_macd or use_kdj):
+        if future_days == 1 or not (use_rsi or use_macd or use_kdj or use_obv or use_volume_divergence):
             # 单步预测或不使用技术指标：直接使用最后一个序列
             last_sequence = scaled_df.values[-seq_length:].copy()
             future_predictions = []
