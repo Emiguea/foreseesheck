@@ -88,15 +88,17 @@ class LSTMModel:
         callbacks.append(early_stopping)
         
         # 2. ModelCheckpoint：保存最佳模型
+        # 使用TensorFlow 2.x推荐的SavedModel格式（目录格式）
         if model_name:
-            best_model_path = os.path.join(self.model_dir, f'{model_name}_best.h5')
+            best_model_path = os.path.join(self.model_dir, f'{model_name}_best')
             self.best_model_path = best_model_path
             model_checkpoint = ModelCheckpoint(
                 filepath=best_model_path,
                 monitor='val_loss',
                 save_best_only=True,
                 verbose=1,
-                mode='min'
+                mode='min',
+                save_weights_only=False  # 保存完整模型（架构+权重+优化器）
             )
             callbacks.append(model_checkpoint)
         
@@ -190,33 +192,66 @@ class LSTMModel:
         
         return self.model.predict(X)
     
-    def save_model(self, model_name):
+    def save_model(self, model_name, use_saved_model=True):
         """
         保存模型
         
         Args:
             model_name: 模型名称
+            use_saved_model: 是否使用TensorFlow推荐的SavedModel格式（目录格式），默认为True
         """
         if self.model is None:
             raise ValueError("模型未构建，请先调用 build_model 方法")
         
-        model_path = os.path.join(self.model_dir, f'{model_name}.h5')
-        self.model.save(model_path)
+        if use_saved_model:
+            # 使用TensorFlow 2.x推荐的SavedModel格式（目录格式）
+            model_path = os.path.join(self.model_dir, model_name)
+            # 注意：SavedModel格式保存为目录，不是文件
+            self.model.save(model_path, save_format='tf')
+        else:
+            # 使用旧的HDF5格式（不推荐，但保留以兼容旧代码）
+            model_path = os.path.join(self.model_dir, f'{model_name}.h5')
+            self.model.save(model_path, save_format='h5')
+        
         print(f"模型已保存到: {model_path}")
     
     def load_model(self, model_name):
         """
-        加载模型
+        加载模型，自动检测SavedModel格式或HDF5格式
         
         Args:
             model_name: 模型名称
         """
-        model_path = os.path.join(self.model_dir, f'{model_name}.h5')
-        if os.path.exists(model_path):
-            self.model = tf.keras.models.load_model(model_path)
-            print(f"模型已加载: {model_path}")
+        # 首先检查是否存在SavedModel格式（目录格式）
+        saved_model_path = os.path.join(self.model_dir, model_name)
+        # 检查是否是SavedModel目录（包含saved_model.pb文件）
+        saved_model_pb = os.path.join(saved_model_path, 'saved_model.pb')
+        
+        # 然后检查HDF5格式
+        h5_model_path = os.path.join(self.model_dir, f'{model_name}.h5')
+        
+        if os.path.exists(saved_model_path) and os.path.exists(saved_model_pb):
+            # 优先加载SavedModel格式
+            self.model = tf.keras.models.load_model(saved_model_path)
+            print(f"模型已加载 (SavedModel格式): {saved_model_path}")
+        elif os.path.exists(h5_model_path):
+            # 兼容旧的HDF5格式
+            self.model = tf.keras.models.load_model(h5_model_path)
+            print(f"模型已加载 (HDF5格式，不推荐): {h5_model_path}")
         else:
-            raise FileNotFoundError(f"模型文件不存在: {model_path}")
+            # 也检查_best后缀的模型
+            best_saved_model_path = os.path.join(self.model_dir, f'{model_name}_best')
+            best_saved_model_pb = os.path.join(best_saved_model_path, 'saved_model.pb')
+            best_h5_model_path = os.path.join(self.model_dir, f'{model_name}_best.h5')
+            
+            if os.path.exists(best_saved_model_path) and os.path.exists(best_saved_model_pb):
+                self.model = tf.keras.models.load_model(best_saved_model_path)
+                print(f"模型已加载 (SavedModel格式，最佳模型): {best_saved_model_path}")
+            elif os.path.exists(best_h5_model_path):
+                self.model = tf.keras.models.load_model(best_h5_model_path)
+                print(f"模型已加载 (HDF5格式，最佳模型，不推荐): {best_h5_model_path}")
+            else:
+                raise FileNotFoundError(f"模型文件不存在: {model_name} (已检查SavedModel和HDF5格式)")
 
 if __name__ == "__main__":
     # 示例用法
